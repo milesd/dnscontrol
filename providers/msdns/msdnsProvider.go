@@ -18,6 +18,7 @@ type msdnsProvider struct {
 	pspassword string      // Remote password for PSSession
 	shell      DNSAccessor // Handle for PowerShell
 	disabled   bool        // True when not running on Windows.
+	observer   providers.ConversionObserver
 }
 
 var errNotWindows = errors.New("MSDNS requires Windows; it is deactivated on this OS")
@@ -70,13 +71,14 @@ func init() {
 }
 
 // Initialize initializes a fresh provider instance.
-func (client *msdnsProvider) Initialize(config map[string]string, _ json.RawMessage, _ *providers.CreateOptions) error {
+func (client *msdnsProvider) Initialize(config map[string]string, _ json.RawMessage, options *providers.CreateOptions) error {
 	*client = msdnsProvider{
 		dnsserver:  config["dnsserver"],
 		pssession:  config["pssession"],
 		psusername: config["psusername"],
 		pspassword: config["pspassword"],
 	}
+	client.SetConversionObserver(options.WithDefaults().ConversionObserver)
 
 	if runtime.GOOS != "windows" {
 		printer.Println("INFO: MSDNS deactivated. Required OS not detected.")
@@ -103,8 +105,11 @@ func (client *msdnsProvider) GetZoneRecords(dc *models.DomainConfig) (models.Rec
 	}
 	// Convert them to DNScontrol's native format:
 	existingRecords := make(models.Records, 0, len(nativeExistingRecords))
-	for _, rr := range nativeExistingRecords {
-		rc, err := nativeToRecords(dc, rr)
+	for i := range nativeExistingRecords {
+		native := &nativeExistingRecords[i]
+		before := providers.BeginToRC(client.observer, "toRC", native)
+		rc, err := toRC(dc, native)
+		providers.EndToRC(client.observer, "toRC", before, native, rcList(rc), err)
 		if err != nil {
 			return nil, err
 		}
@@ -114,6 +119,21 @@ func (client *msdnsProvider) GetZoneRecords(dc *models.DomainConfig) (models.Rec
 	}
 
 	return existingRecords, nil
+}
+
+// SetConversionObserver installs the observer that records conversions for
+// golden-file tests. See documentation/developer-info/goldenfiles.md.
+func (client *msdnsProvider) SetConversionObserver(observer providers.ConversionObserver) {
+	client.observer = observer
+}
+
+// rcList wraps the result of toRC in a list. Ignored records (nil) become an
+// empty list.
+func rcList(rc *models.RecordConfig) models.Records {
+	if rc == nil {
+		return models.Records{}
+	}
+	return models.Records{rc}
 }
 
 // NB(tlim): If we want to implement a registrar, refer to

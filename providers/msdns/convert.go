@@ -55,9 +55,9 @@ func extractProps(cip []ciProperty) (map[string]string, map[string]uint32, error
 	return sprops, uprops, nil
 }
 
-// nativeToRecords takes a DNS record from DNS and returns a native RecordConfig struct.
+// toRC converts a record from Get-DnsServerResourceRecord to a RecordConfig.
 // It returns (nil, nil) for records that should be ignored.
-func nativeToRecords(dc *models.DomainConfig, nr nativeRecord) (*models.RecordConfig, error) {
+func toRC(dc *models.DomainConfig, nr *nativeRecord) (*models.RecordConfig, error) {
 	label := dc.LabelFromShort(nr.HostName)
 	ttl := uint32(nr.TimeToLive.TotalSeconds)
 
@@ -111,13 +111,13 @@ func nativeToRecords(dc *models.DomainConfig, nr nativeRecord) (*models.RecordCo
 		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeTXT, sprops["DescriptiveText"])
 	default:
 		return nil, fmt.Errorf(
-			"msdns/convert.go:nativeToRecords rtype=%q unknown: props=%+v and %+v",
+			"msdns/convert.go:toRC rtype=%q unknown: props=%+v and %+v",
 			rtype, sprops, uprops)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	rc.Original = nr
+	rc.Original = *nr
 	return rc, nil
 }
