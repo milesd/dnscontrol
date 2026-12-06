@@ -7,11 +7,11 @@ import (
 	"log"
 	"os"
 
-	"github.com/StackExchange/dnscontrol/v4/models"
-	ps "github.com/StackExchange/dnscontrol/v4/pkg/powershell"
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/backend"
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/middleware"
-	"github.com/StackExchange/dnscontrol/v4/pkg/printer"
+	"github.com/DNSControl/dnscontrol/v5/models"
+	ps "github.com/DNSControl/dnscontrol/v5/pkg/powershell"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/backend"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/middleware"
+	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
 	"github.com/TomOnTime/utfutil"
 )
 
@@ -66,7 +66,7 @@ func (psh *psHandle) Exit() {
 	psh.shell.Exit()
 }
 
-type dnsZone map[string]interface{}
+type dnsZone map[string]any
 
 func (psh *psHandle) GetDNSServerZoneAll(dnsserver string) ([]string, error) {
 	stdout, stderr, err := psh.shell.Execute("\n\r" + generatePSZoneAll(dnsserver) + "\n\r")
@@ -221,7 +221,7 @@ func (psh *psHandle) RecordDelete(dnsserver, domain string, rec *models.RecordCo
 
 func generatePSDelete(dnsserver, domain string, rec *models.RecordConfig) string {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo DELETE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetTargetCombined())
+	fmt.Fprintf(&b, `echo DELETE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetRDATA().String())
 	fmt.Fprintf(&b, " ; ")
 
 	if rec.Type == "NAPTR" {
@@ -238,14 +238,15 @@ func generatePSDelete(dnsserver, domain string, rec *models.RecordConfig) string
 	fmt.Fprintf(&b, ` -ZoneName %q`, domain)
 	fmt.Fprintf(&b, ` -Name %q`, rec.Name)
 	fmt.Fprintf(&b, ` -RRType "%s"`, rec.Type)
-	if rec.Type == "MX" {
-		fmt.Fprintf(&b, ` -RecordData %d,%q`, rec.MxPreference, rec.GetTargetField())
-	} else if rec.Type == "TXT" {
+	switch rec.Type {
+	case "MX":
+		fmt.Fprintf(&b, ` -RecordData %d,%q`, rec.AsMX().Preference, rec.AsMX().Mx)
+	case "TXT":
 		fmt.Fprintf(&b, ` -RecordData %q`, rec.GetTargetTXTJoined())
-	} else if rec.Type == "SRV" {
+	case "SRV":
 		// https://www.gitmemory.com/issue/MicrosoftDocs/windows-powershell-docs/1149/511916884
-		fmt.Fprintf(&b, ` -RecordData %d,%d,%d,"%s"`, rec.SrvPriority, rec.SrvWeight, rec.SrvPort, rec.GetTargetField())
-	} else {
+		fmt.Fprintf(&b, ` -RecordData %d,%d,%d,"%s"`, rec.AsSRV().Priority, rec.AsSRV().Weight, rec.AsSRV().Port, rec.AsSRV().Target)
+	default:
 		fmt.Fprintf(&b, ` -RecordData %q`, rec.GetTargetField())
 	}
 	// printer.Printf("DEBUG PSDelete CMD = (\n%s\n)\n", b.String())
@@ -279,7 +280,7 @@ func (psh *psHandle) RecordCreate(dnsserver, domain string, rec *models.RecordCo
 
 func generatePSCreate(dnsserver, domain string, rec *models.RecordConfig) string {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo CREATE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetTargetCombined())
+	fmt.Fprintf(&b, `echo CREATE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetRDATA().String())
 	fmt.Fprintf(&b, " ; ")
 
 	if rec.Type == "NAPTR" {
@@ -303,7 +304,7 @@ func generatePSCreate(dnsserver, domain string, rec *models.RecordConfig) string
 	// case "AFSDB":
 	//	fmt.Fprintf(&b, ` -Afsdb -ServerName <String> -SubType <UInt16>`, rec.GetTargetField())
 	case "SRV":
-		fmt.Fprintf(&b, ` -Srv -DomainName "%s" -Port %d -Priority %d -Weight %d`, rec.GetTargetField(), rec.SrvPort, rec.SrvPriority, rec.SrvWeight)
+		fmt.Fprintf(&b, ` -Srv -DomainName "%s" -Port %d -Priority %d -Weight %d`, rec.AsSRV().Target, rec.AsSRV().Port, rec.AsSRV().Priority, rec.AsSRV().Weight)
 	case "CNAME":
 		fmt.Fprintf(&b, ` -CName -HostNameAlias "%s"`, rec.GetTargetField())
 	// case "X25":
@@ -323,7 +324,7 @@ func generatePSCreate(dnsserver, domain string, rec *models.RecordConfig) string
 	case "NS":
 		fmt.Fprintf(&b, ` -NS -NameServer "%s"`, rec.GetTargetField())
 	case "MX":
-		fmt.Fprintf(&b, ` -MX -MailExchange "%s" -Preference %d`, rec.GetTargetField(), rec.MxPreference)
+		fmt.Fprintf(&b, ` -MX -MailExchange "%s" -Preference %d`, rec.AsMX().Mx, rec.AsMX().Preference)
 	// case "ISDN":
 	//	fmt.Fprintf(&b, ` -Isdn -IsdnNumber <String> -IsdnSubAddress <String>`, rec.GetTargetField())
 	// case "HINFO":
@@ -386,7 +387,7 @@ func (psh *psHandle) RecordModifyTTL(dnsserver, domain string, old *models.Recor
 
 func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, newTTL uint32) string {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo MODIFY-TTL "%s" "%s" %q ttl=%d->%d`, rec.Name, rec.Type, rec.GetTargetCombined(), rec.TTL, newTTL)
+	fmt.Fprintf(&b, `echo MODIFY-TTL "%s" "%s" %q ttl=%d->%d`, rec.Name, rec.Type, rec.GetRDATA().String(), rec.TTL, newTTL)
 	fmt.Fprintf(&b, " ; ")
 
 	fmt.Fprint(&b, `Get-DnsServerResourceRecord`)
@@ -405,6 +406,7 @@ func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, new
 	}
 	fmt.Fprint(&b, ` -NewInputObject $NewRecord -OldInputObject $_`)
 	fmt.Fprintf(&b, ` -ZoneName "%s"`, domain)
+	fmt.Fprint(&b, ` }`)
 
 	return b.String()
 }
@@ -430,7 +432,7 @@ func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, new
 // 	}
 //
 // 	var b bytes.Buffer
-// 	fmt.Fprintf(&b, `echo "MODIFY %s %s %s old=(%s) new=(%s):"`, rec.GetLabel(), domain, rec.Type, old.GetTargetCombined(), rec.GetTargetCombined())
+// 	fmt.Fprintf(&b, `echo "MODIFY %s %s %s old=(%s) new=(%s):"`, rec.GetLabel(), domain, rec.Type, old.GetTargetCombined(), rec.GetRDATA().String())
 // 	fmt.Fprintf(&b, " ; ")
 // 	fmt.Fprintf(&b, "$OldObj = Get-DnsServerResourceRecord")
 // 	fmt.Fprintf(&b, ` -ZoneName "%s"`, domain)
@@ -478,7 +480,7 @@ func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, new
 // 	//	fmt.Fprintf(&b, ` -TLSA -CertificateAssociationData <System.String> -CertificateUsage {CAConstraint | ServiceCertificateConstraint | TrustAnchorAssertion | DomainIssuedCertificate} -MatchingType {ExactMatch | Sha256Hash | Sha512Hash} -Selector {FullCertificate | SubjectPublicKeyInfo}`, rec.GetTargetField())
 // 	default:
 // 		panic(fmt.Errorf("generatePSModify() has not implemented recType=%q recName=%q content=(%s))",
-// 			rec.Type, rec.GetLabel(), rec.GetTargetCombined()))
+// 			rec.Type, rec.GetLabel(), rec.GetRDATA().String()))
 // 		// We panic so that we quickly find any switch statements
 // 		// that have not been updated for a new RR type.
 // 	}
@@ -503,7 +505,7 @@ func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, new
 // 	//case "AFSDB":
 // 	//	fmt.Fprintf(&b, ` -Afsdb -ServerName <String> -SubType <UInt16>`, rec.GetTargetField())
 // 	case "SRV":
-// 		fmt.Fprintf(&b, ` -Srv -DomainName "%s" -Port %d -Priority %d -Weight %d`, rec.GetTargetField(), rec.SrvPort, rec.SrvPriority, rec.SrvWeight)
+// 		fmt.Fprintf(&b, ` -Srv -DomainName "%s" -Port %d -Priority %d -Weight %d`, rec.AsSRV().Target, rec.AsSRV().Port, rec.AsSRV().Priority, rec.AsSRV().Weight)
 // 		fmt.Fprintf(&b, `$NewObj.RecordData.DomainName = "%s"`, rec.GetTargetField())
 // 		fmt.Fprintf(&b, " ; ")
 // 		fmt.Fprintf(&b, `$NewObj.RecordData.Port = %d`, rec.SrvPort)
@@ -543,7 +545,7 @@ func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, new
 // 	//	fmt.Fprintf(&b, ` -TLSA -CertificateAssociationData <System.String> -CertificateUsage {CAConstraint | ServiceCertificateConstraint | TrustAnchorAssertion | DomainIssuedCertificate} -MatchingType {ExactMatch | Sha256Hash | Sha512Hash} -Selector {FullCertificate | SubjectPublicKeyInfo}`, rec.GetTargetField())
 // 	default:
 // 		panic(fmt.Errorf("generatePSModify() update has not implemented recType=%q recName=%q content=(%s))",
-// 			rec.Type, rec.GetLabel(), rec.GetTargetCombined()))
+// 			rec.Type, rec.GetLabel(), rec.GetRDATA().String()))
 // 		// We panic so that we quickly find any switch statements
 // 		// that have not been updated for a new RR type.
 // 	}

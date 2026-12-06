@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/utils"
-	"github.com/juju/errors"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/utils"
 )
 
 const (
@@ -20,7 +19,7 @@ type SessionConfig struct {
 	AllowRedirection      bool
 	Authentication        string
 	CertificateThumbprint string
-	Credential            interface{}
+	Credential            any
 	Port                  int
 	UseSSL                bool
 }
@@ -69,7 +68,7 @@ func (c *SessionConfig) ToArgs() []string {
 }
 
 type credential interface {
-	prepare(Middleware) (interface{}, error)
+	prepare(Middleware) (any, error)
 }
 
 type UserPasswordCredential struct {
@@ -77,18 +76,18 @@ type UserPasswordCredential struct {
 	Password string
 }
 
-func (c *UserPasswordCredential) prepare(s Middleware) (interface{}, error) {
+func (c *UserPasswordCredential) prepare(s Middleware) (any, error) {
 	name := "goCred" + utils.CreateRandomString(8)
 	pwname := "goPass" + utils.CreateRandomString(8)
 
 	_, _, err := s.Execute(fmt.Sprintf("$%s = ConvertTo-SecureString -String %s -AsPlainText -Force", pwname, utils.QuoteArg(c.Password)))
 	if err != nil {
-		return nil, errors.Annotate(err, "Could not convert password to secure string")
+		return nil, fmt.Errorf("could not convert password to secure string: %w", err)
 	}
 
 	_, _, err = s.Execute(fmt.Sprintf("$%s = New-Object -TypeName 'System.Management.Automation.PSCredential' -ArgumentList %s, $%s", name, utils.QuoteArg(c.Username), pwname))
 	if err != nil {
-		return nil, errors.Annotate(err, "Could not create PSCredential object")
+		return nil, fmt.Errorf("could not create PSCredential object: %w", err)
 	}
 
 	return "$" + name, nil

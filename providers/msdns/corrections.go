@@ -3,15 +3,25 @@ package msdns
 import (
 	"fmt"
 
-	"github.com/StackExchange/dnscontrol/v4/models"
-	"github.com/StackExchange/dnscontrol/v4/pkg/diff2"
+	"github.com/DNSControl/dnscontrol/v5/models"
+	"github.com/DNSControl/dnscontrol/v5/pkg/diff2"
 )
 
 // GetZoneRecordsCorrections returns a list of corrections that will turn existing records into dc.Records.
 func (client *msdnsProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, foundRecords models.Records) ([]*models.Correction, int, error) {
+	if client.disabled {
+		return nil, 0, nil
+	}
+
 	var corrections []*models.Correction
 
-	models.PostProcessRecords(foundRecords)
+	// Count existing records per label+type. generatePSModifyTTL() rewrites
+	// the TTL of every record at the label+type, so we can only use that
+	// fast path when exactly one record is there.
+	setSize := map[models.RecordKey]int{}
+	for _, rec := range foundRecords {
+		setSize[rec.Key()]++
+	}
 
 	changes, actualChangeCount, err := diff2.ByRecord(foundRecords, dc, nil)
 	if err != nil {
@@ -36,7 +46,7 @@ func (client *msdnsProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, 
 			oldrec := change.Old[0]
 			newrec := change.New[0]
 			var f func(dnsserver string, zonename string, oldrec *models.RecordConfig, newrec *models.RecordConfig) error
-			if change.HintOnlyTTL && change.HintRecordSetLen1 {
+			if change.HintOnlyTTL && setSize[oldrec.Key()] == 1 {
 				// If we're only changing the TTL, and there is exactly one
 				// record of type oldrec.Type at this label, then we can do the
 				// TTL change in one command instead of deleting and re-creating

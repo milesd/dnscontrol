@@ -5,9 +5,10 @@ package msdns
 import (
 	"encoding/json"
 	"fmt"
-	"net"
+	"net/netip"
 
-	"github.com/StackExchange/dnscontrol/v4/models"
+	dnsv2 "codeberg.org/miekg/dns"
+	"github.com/DNSControl/dnscontrol/v5/models"
 )
 
 // extractProps and collects Name/Value pairs into maps for easier access.
@@ -54,56 +55,51 @@ func extractProps(cip []ciProperty) (map[string]string, map[string]uint32, error
 	return sprops, uprops, nil
 }
 
-// nativeToRecord takes a DNS record from DNS and returns a native RecordConfig struct.
-func nativeToRecords(nr nativeRecord, origin string) (*models.RecordConfig, error) {
-	rc := &models.RecordConfig{
-		Type:     nr.RecordType,
-		Original: nr,
-	}
-	rc.SetLabel(nr.HostName, origin)
-	rc.TTL = uint32(nr.TimeToLive.TotalSeconds)
+// nativeToRecords takes a DNS record from DNS and returns a native RecordConfig struct.
+// It returns (nil, nil) for records that should be ignored.
+func nativeToRecords(dc *models.DomainConfig, nr nativeRecord) (*models.RecordConfig, error) {
+	label := dc.LabelFromShort(nr.HostName)
+	ttl := uint32(nr.TimeToLive.TotalSeconds)
 
 	sprops, uprops, err := extractProps(nr.RecordData.CimInstanceProperties)
 	if err != nil {
 		return nil, err
 	}
 
+	var rc *models.RecordConfig
 	switch rtype := nr.RecordType; rtype {
 	case "A":
 		contents := sprops["IPv4Address"]
-		ip := net.ParseIP(contents)
-		if ip == nil || ip.To4() == nil {
+		ip, e := netip.ParseAddr(contents)
+		if e != nil || !ip.Is4() {
 			return nil, fmt.Errorf("invalid IP in A record: %q", contents)
 		}
-		err = rc.SetTargetIP(ip)
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeA, ip)
 	case "AAAA":
 		contents := sprops["IPv6Address"]
-		ip := net.ParseIP(contents)
-		if ip == nil || ip.To16() == nil {
+		ip, e := netip.ParseAddr(contents)
+		if e != nil || !ip.Is6() {
 			return nil, fmt.Errorf("invalid IPv6 in AAAA record: %q", contents)
 		}
-		err = rc.SetTargetIP(ip)
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeAAAA, ip)
 	case "CNAME":
-		err = rc.SetTarget(sprops["HostNameAlias"])
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeCNAME, sprops["HostNameAlias"])
 	case "MX":
-		err = rc.SetTargetMX(uint16(uprops["Preference"]), sprops["MailExchange"])
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeMX, uprops["Preference"], sprops["MailExchange"])
 	case "NS":
-		err = rc.SetTarget(sprops["NameServer"])
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeNS, sprops["NameServer"])
 	case "NAPTR":
 		n, e := decodeRecordDataNaptr(sprops["Data"])
 		if e != nil {
-			return nil, err
+			return nil, e
 		}
-		err = rc.SetTargetNAPTR(n.NaptrOrder, n.NaptrPreference, n.NaptrFlags, n.NaptrService, n.NaptrRegexp, n.GetTargetField())
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeNAPTR,
+			n.Order, n.Preference, n.Flags, n.Service, n.Regexp, n.Replacement)
 	case "PTR":
-		err = rc.SetTarget(sprops["PtrDomainName"])
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypePTR, sprops["PtrDomainName"])
 	case "SRV":
-		err = rc.SetTargetSRV(
-			uint16(uprops["Priority"]),
-			uint16(uprops["Weight"]),
-			uint16(uprops["Port"]),
-			sprops["DomainName"],
-		)
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeSRV,
+			uprops["Priority"], uprops["Weight"], uprops["Port"], sprops["DomainName"])
 	case "SOA":
 		// We discard SOA records for now. Windows DNS doesn't let us delete
 		// them and they get in the way of integration tests. In the future,
@@ -111,21 +107,17 @@ func nativeToRecords(nr nativeRecord, origin string) (*models.RecordConfig, erro
 		// integration tests. (2) generatePSModify will have to special-case
 		// updates.
 		return nil, nil
-		// If we weren't ignoring them, the code would look like this:
-		// rc.SetTargetSOA(sprops["PrimaryServer"], sprops["ResponsiblePerson"],
-		//	uprops["SerialNumber"], uprops["RefreshInterval"], uprops["RetryDelay"],
-		//	uprops["ExpireLimit"], uprops["MinimumTimeToLive"])
 	case "TXT":
-		// rc.SetTargetTXTString(sprops["DescriptiveText"])
-		err = rc.SetTargetTXT(sprops["DescriptiveText"])
+		rc, err = dc.NewRecordConfig(label, ttl, dnsv2.TypeTXT, sprops["DescriptiveText"])
 	default:
 		return nil, fmt.Errorf(
-			"msdns/convert.go:nativeToRecord rtype=%q unknown: props=%+v and %+v",
+			"msdns/convert.go:nativeToRecords rtype=%q unknown: props=%+v and %+v",
 			rtype, sprops, uprops)
 	}
 	if err != nil {
 		return nil, err
 	}
 
+	rc.Original = nr
 	return rc, nil
 }

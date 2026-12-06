@@ -8,9 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/backend"
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/utils"
-	"github.com/juju/errors"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/backend"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/utils"
 )
 
 const newline = "\r\n"
@@ -38,7 +37,7 @@ func New(backend backend.Starter) (Shell, error) {
 
 func (s *shell) Execute(cmd string) (string, string, error) {
 	if s.handle == nil {
-		return "", "", errors.Annotate(errors.New(cmd), "Cannot execute commands on closed shells.")
+		return "", "", fmt.Errorf("cannot execute commands on closed shells: %s", cmd)
 	}
 
 	outBoundary := createBoundary()
@@ -49,7 +48,7 @@ func (s *shell) Execute(cmd string) (string, string, error) {
 
 	_, err := s.stdin.Write([]byte(full))
 	if err != nil {
-		return "", "", errors.Annotate(errors.Annotate(err, cmd), "Could not send PowerShell command")
+		return "", "", fmt.Errorf("could not send PowerShell command: %s: %w", cmd, err)
 	}
 
 	// read stdout and stderr
@@ -65,7 +64,7 @@ func (s *shell) Execute(cmd string) (string, string, error) {
 	waiter.Wait()
 
 	if len(serr) > 0 {
-		return sout, serr, errors.Annotate(errors.New(cmd), serr)
+		return sout, serr, fmt.Errorf("%s: %s", serr, cmd)
 	}
 
 	return sout, serr, nil

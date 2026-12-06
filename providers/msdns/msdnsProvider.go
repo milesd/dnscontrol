@@ -2,90 +2,109 @@ package msdns
 
 import (
 	"encoding/json"
+	"errors"
 	"runtime"
 
-	"github.com/StackExchange/dnscontrol/v4/models"
-	"github.com/StackExchange/dnscontrol/v4/pkg/printer"
-	"github.com/StackExchange/dnscontrol/v4/providers"
+	"github.com/DNSControl/dnscontrol/v5/models"
+	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
+	"github.com/DNSControl/dnscontrol/v5/pkg/providers"
 )
 
-// This is the struct that matches either (or both) of the Registrar and/or DNSProvider interfaces:
+// msdnsProvider is the handle for this provider.
 type msdnsProvider struct {
 	dnsserver  string      // Which DNS Server to update
 	pssession  string      // Remote machine to PSSession to
 	psusername string      // Remote username for PSSession
 	pspassword string      // Remote password for PSSession
-	shell      DNSAccessor // Handle for
+	shell      DNSAccessor // Handle for PowerShell
+	disabled   bool        // True when not running on Windows.
 }
 
-var features = providers.DocumentationNotes{
-	// The default for unlisted capabilities is 'Cannot'.
-	// See providers/capabilities.go for the entire list of capabilities.
-	providers.CanGetZones:            providers.Can(),
-	providers.CanConcur:              providers.Unimplemented(),
-	providers.CanUseAlias:            providers.Cannot(),
-	providers.CanUseCAA:              providers.Cannot(),
-	providers.CanUseDS:               providers.Unimplemented(),
-	providers.CanUseLOC:              providers.Cannot(),
-	providers.CanUseNAPTR:            providers.Can(),
-	providers.CanUsePTR:              providers.Can(),
-	providers.CanUseSRV:              providers.Can(),
-	providers.CanUseTLSA:             providers.Unimplemented(),
-	providers.DocCreateDomains:       providers.Cannot("This provider assumes the zone already existing on the dns server"),
-	providers.DocDualHost:            providers.Cannot("This driver does not manage NS records, so should not be used for dual-host scenarios"),
-	providers.DocOfficiallySupported: providers.Can(),
-}
+var errNotWindows = errors.New("MSDNS requires Windows; it is deactivated on this OS")
 
-// Register with the dnscontrol system.
-//
-//	This establishes the name (all caps), and the function to call to initialize it.
 func init() {
-	const providerName = "MSDNS"
-	const providerMaintainer = "@tlimoncelli"
-	fns := providers.DspFuncs{
-		Initializer:   newDNS,
-		RecordAuditor: AuditRecords,
-	}
-	providers.RegisterDomainServiceProviderType(providerName, fns, features)
-	providers.RegisterMaintainer(providerName, providerMaintainer)
+	providers.Register[*msdnsProvider]("MSDNS", providers.Definition{
+		FriendlyName: "Microsoft DNS Server on Microsoft Windows Server",
+		Maintainer:   "@milesd",
+		SupportedTypes: []string{
+			"A",
+			"AAAA",
+			"CNAME",
+			"MX",
+			"NAPTR",
+			"NS",
+			"PTR",
+			"SRV",
+			"TXT",
+			"CAA:Unimplemented",
+			"DS:Unimplemented",
+			"TLSA:Unimplemented",
+		},
+		CanConcur:           providers.Cannot(),
+		CanDualHost:         providers.Cannot("This driver does not manage NS records, so should not be used for dual-host scenarios"),
+		CreateDomainsReason: "This provider assumes the zone already exists on the DNS server",
+		CredFields: []providers.CredsField{
+			{
+				Key:   "dnsserver",
+				Label: "DNS server",
+				Help:  "Name of the DNS server to manage. Leave empty to manage the local server.",
+			},
+			{
+				Key:   "pssession",
+				Label: "PSSession computer name",
+				Help:  "Run the PowerShell commands on this computer via New-PSSession. Leave empty to run locally.",
+			},
+			{
+				Key:   "psusername",
+				Label: "PSSession username",
+				Help:  "Username for the PSSession. Optional.",
+			},
+			{
+				Key:    "pspassword",
+				Label:  "PSSession password",
+				Help:   "Password for the PSSession. Optional.",
+				Secret: true,
+			},
+		},
+	})
 }
 
-func newDNS(config map[string]string, metadata json.RawMessage) (providers.DNSServiceProvider, error) {
-	if runtime.GOOS != "windows" {
-		printer.Println("INFO: MSDNS deactivated. Required OS not detected.")
-		return providers.None{}, nil
-	}
-
-	var err error
-
-	p := &msdnsProvider{
+// Initialize initializes a fresh provider instance.
+func (client *msdnsProvider) Initialize(config map[string]string, _ json.RawMessage, _ *providers.CreateOptions) error {
+	*client = msdnsProvider{
 		dnsserver:  config["dnsserver"],
 		pssession:  config["pssession"],
 		psusername: config["psusername"],
 		pspassword: config["pspassword"],
 	}
-	p.shell, err = newPowerShell(config)
-	if err != nil {
-		return nil, err
+
+	if runtime.GOOS != "windows" {
+		printer.Println("INFO: MSDNS deactivated. Required OS not detected.")
+		client.disabled = true
+		return nil
 	}
 
-	return p, nil
+	var err error
+	client.shell, err = newPowerShell(config)
+	return err
 }
-
-// Section 3: Domain Service Provider (DSP) related functions
 
 // GetZoneRecords gathers the DNS records and converts them to
 // dnscontrol's format.
-func (client *msdnsProvider) GetZoneRecords(domain string, meta map[string]string) (models.Records, error) {
+func (client *msdnsProvider) GetZoneRecords(dc *models.DomainConfig) (models.Records, error) {
+	if client.disabled {
+		return nil, nil
+	}
+
 	// Get the existing DNS records in native format.
-	nativeExistingRecords, err := client.shell.GetDNSZoneRecords(client.dnsserver, domain)
+	nativeExistingRecords, err := client.shell.GetDNSZoneRecords(client.dnsserver, dc.Name)
 	if err != nil {
 		return nil, err
 	}
 	// Convert them to DNScontrol's native format:
-	existingRecords := make([]*models.RecordConfig, 0, len(nativeExistingRecords))
+	existingRecords := make(models.Records, 0, len(nativeExistingRecords))
 	for _, rr := range nativeExistingRecords {
-		rc, err := nativeToRecords(rr, domain)
+		rc, err := nativeToRecords(dc, rr)
 		if err != nil {
 			return nil, err
 		}

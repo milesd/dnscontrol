@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/StackExchange/dnscontrol/v4/pkg/powershell/utils"
-	"github.com/juju/errors"
+	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/utils"
 )
 
 type session struct {
@@ -20,7 +19,7 @@ func NewSession(upstream Middleware, config *SessionConfig) (Middleware, error) 
 	if ok {
 		credentialParamValue, err := asserted.prepare(upstream)
 		if err != nil {
-			return nil, errors.Annotate(err, "Could not setup credentials")
+			return nil, fmt.Errorf("could not setup credentials: %w", err)
 		}
 
 		config.Credential = credentialParamValue
@@ -31,7 +30,7 @@ func NewSession(upstream Middleware, config *SessionConfig) (Middleware, error) 
 
 	_, _, err := upstream.Execute(fmt.Sprintf("$%s = New-PSSession %s", name, args))
 	if err != nil {
-		return nil, errors.Annotate(err, "Could not create new PSSession")
+		return nil, fmt.Errorf("could not create new PSSession: %w", err)
 	}
 
 	return &session{upstream, name}, nil
