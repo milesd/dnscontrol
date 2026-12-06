@@ -3,6 +3,7 @@
 package powershell
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -52,16 +53,20 @@ func (s *shell) Execute(cmd string) (string, string, error) {
 	}
 
 	// read stdout and stderr
-	sout := ""
-	serr := ""
+	var sout, serr string
+	var outErr, errErr error
 
 	waiter := &sync.WaitGroup{}
 	waiter.Add(2)
 
-	go streamReader(s.stdout, outBoundary, &sout, waiter) //nolint:errcheck
-	go streamReader(s.stderr, errBoundary, &serr, waiter) //nolint:errcheck
+	go streamReader(s.stdout, outBoundary, &sout, &outErr, waiter)
+	go streamReader(s.stderr, errBoundary, &serr, &errErr, waiter)
 
 	waiter.Wait()
+
+	if err := errors.Join(outErr, errErr); err != nil {
+		return sout, serr, fmt.Errorf("PowerShell stopped responding to %s: %w", cmd, err)
+	}
 
 	if len(serr) > 0 {
 		return sout, serr, fmt.Errorf("%s: %s", serr, cmd)
@@ -88,30 +93,39 @@ func (s *shell) Exit() {
 	s.stderr = nil
 }
 
-func streamReader(stream io.Reader, boundary string, buffer *string, signal *sync.WaitGroup) error {
-	// read all output until we have found our boundary token
-	output := ""
-	bufsize := 64
-	marker := boundary + newline
+// streamReader reads stream until the output ends with boundary and a line
+// ending. It stores the output, minus the boundary, in buffer. If the stream
+// ends or fails first, it stores what it read and sets readErr. It always
+// calls signal.Done(), so the caller never waits forever on a dead process.
+func streamReader(stream io.Reader, boundary string, buffer *string, readErr *error, signal *sync.WaitGroup) {
+	defer signal.Done()
 
+	var output strings.Builder
+	buf := make([]byte, 4096)
 	for {
-		buf := make([]byte, bufsize)
 		read, err := stream.Read(buf)
-		if err != nil {
-			return err
+		output.Write(buf[:read])
+
+		if out, ok := cutBoundary(output.String(), boundary); ok {
+			*buffer = out
+			return
 		}
-
-		output = output + string(buf[:read])
-
-		if strings.HasSuffix(output, marker) {
-			break
+		if err != nil {
+			*buffer = output.String()
+			*readErr = fmt.Errorf("reading output: %w", err)
+			return
 		}
 	}
+}
 
-	*buffer = strings.TrimSuffix(output, marker)
-	signal.Done()
-
-	return nil
+// cutBoundary removes boundary and its line ending from the end of output.
+// Windows PowerShell ends lines with "\r\n"; PowerShell on macOS and Linux
+// uses "\n".
+func cutBoundary(output, boundary string) (string, bool) {
+	if out, ok := strings.CutSuffix(output, boundary+"\r\n"); ok {
+		return out, true
+	}
+	return strings.CutSuffix(output, boundary+"\n")
 }
 
 func createBoundary() string {
