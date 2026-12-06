@@ -179,6 +179,7 @@
 * [LuaDNS](provider/luadns.md)
 * [MikroTik RouterOS](provider/mikrotik.md)
 * [Misaka.io](provider/misaka.md)
+* [Microsoft DNS Server on Microsoft Windows Server](provider/msdns.md)
 * [mittwald](provider/mittwald.md)
 * [Mythic Beasts](provider/mythicbeasts.md)
 * [Namecheap](provider/namecheap.md)

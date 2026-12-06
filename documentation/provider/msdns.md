@@ -58,3 +58,23 @@ D("example.com", REG_NONE, DnsProvider(DSP_MSDNS),
 );
 ```
 {% endcode %}
+
+## Feature Summary
+
+<!-- provider-features-start -->
+- Support Level and Type
+  - [Official Support](../provider/index.md#providers-with-official-support): ❌
+  - DNS Provider: ✅
+  - Registrar: ❌
+- API-level Features
+  - [Concurrent fetching](../advanced-features/concurrency-verified.md): ❌
+  - [dual host](../advanced-features/dual-host.md): ❌
+  - create-domains: ❌
+  - [get-zones](../commands/get-zones.md): ✅
+  - [AUTODNSSEC](../language-reference/domain-modifiers/AUTODNSSEC_ON.md): ❌
+- Supported Record Types
+  - [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NAPTR](../language-reference/domain-modifiers/NAPTR.md) [NS](../language-reference/domain-modifiers/NS.md) [PTR](../language-reference/domain-modifiers/PTR.md) [SRV](../language-reference/domain-modifiers/SRV.md) [TXT](../language-reference/domain-modifiers/TXT.md)
+    - Unimplemented: [CAA](../language-reference/domain-modifiers/CAA.md)
+    - Unimplemented: [DS](../language-reference/domain-modifiers/DS.md)
+    - Unimplemented: [TLSA](../language-reference/domain-modifiers/TLSA.md)
+<!-- provider-features-end -->

@@ -139,6 +139,9 @@ provider-MISAKA:
 provider-MITTWALD:
   - changed-files:
       - any-glob-to-any-file: providers/mittwald/**
+provider-MSDNS:
+  - changed-files:
+      - any-glob-to-any-file: providers/msdns/**
 provider-MYTHICBEASTS:
   - changed-files:
       - any-glob-to-any-file: providers/mythicbeasts/**

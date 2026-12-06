@@ -67,6 +67,7 @@ Jump to a section:
 | [MIKROTIK](mikrotik.md) | ❌ | ✅ | ❌ |
 | [MISAKA](misaka.md) | ❌ | ✅ | ❌ |
 | [MITTWALD](mittwald.md) | ❌ | ✅ | ❌ |
+| [MSDNS](msdns.md) | ❌ | ✅ | ❌ |
 | [MYTHICBEASTS](mythicbeasts.md) | ❌ | ✅ | ❌ |
 | [NAMECHEAP](namecheap.md) | ❌ | ✅ | ✅ |
 | [NAMEDOTCOM](namedotcom.md) | ❌ | ✅ | ✅ |
@@ -152,6 +153,7 @@ Jump to a section:
 | [MIKROTIK](mikrotik.md) | ❌ | ❌ | ❌ | ✅ | ❌ |
 | [MISAKA](misaka.md) | ✅ | ❌ | ✅ | ✅ | ❔ |
 | [MITTWALD](mittwald.md) | ❌ | ❌ | ❌ | ❌ | ❌ |
+| [MSDNS](msdns.md) | ❌ | ❌ | ❌ | ✅ | ❌ |
 | [MYTHICBEASTS](mythicbeasts.md) | ✅ | ✅ | ❌ | ❌ | ❌ |
 | [NAMECHEAP](namecheap.md) | ✅ | ❌ | ❌ | ✅ | ❌ |
 | [NAMEDOTCOM](namedotcom.md) | ✅ | ✅ | ❌ | ✅ | ❌ |
@@ -281,6 +283,10 @@ NOTE: "Unimplemented" means that the provider's API supports this record type bu
 - [MISAKA](misaka.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [ALIAS](../language-reference/domain-modifiers/ALIAS.md) [CAA](../language-reference/domain-modifiers/CAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [DNAME](../language-reference/domain-modifiers/DNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NS](../language-reference/domain-modifiers/NS.md) [PTR](../language-reference/domain-modifiers/PTR.md) [SRV](../language-reference/domain-modifiers/SRV.md) [SSHFP](../language-reference/domain-modifiers/SSHFP.md) [TLSA](../language-reference/domain-modifiers/TLSA.md) [TXT](../language-reference/domain-modifiers/TXT.md)
   - Not supported: [SOA](../language-reference/domain-modifiers/SOA.md) (Managed by Misaka.io)
 - [MITTWALD](mittwald.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [CAA](../language-reference/domain-modifiers/CAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [SRV](../language-reference/domain-modifiers/SRV.md) [TXT](../language-reference/domain-modifiers/TXT.md)
+- [MSDNS](msdns.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NAPTR](../language-reference/domain-modifiers/NAPTR.md) [NS](../language-reference/domain-modifiers/NS.md) [PTR](../language-reference/domain-modifiers/PTR.md) [SRV](../language-reference/domain-modifiers/SRV.md) [TXT](../language-reference/domain-modifiers/TXT.md)
+  - Unimplemented: [CAA](../language-reference/domain-modifiers/CAA.md)
+  - Unimplemented: [DS](../language-reference/domain-modifiers/DS.md)
+  - Unimplemented: [TLSA](../language-reference/domain-modifiers/TLSA.md)
 - [MYTHICBEASTS](mythicbeasts.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [CAA](../language-reference/domain-modifiers/CAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NS](../language-reference/domain-modifiers/NS.md) [PTR](../language-reference/domain-modifiers/PTR.md) [SRV](../language-reference/domain-modifiers/SRV.md) [SSHFP](../language-reference/domain-modifiers/SSHFP.md) [TLSA](../language-reference/domain-modifiers/TLSA.md) [TXT](../language-reference/domain-modifiers/TXT.md)
 - [NAMECHEAP](namecheap.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [ALIAS](../language-reference/domain-modifiers/ALIAS.md) [CAA](../language-reference/domain-modifiers/CAA.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [FRAME](../language-reference/domain-modifiers/FRAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NS](../language-reference/domain-modifiers/NS.md) [SRV](../language-reference/domain-modifiers/SRV.md) [TXT](../language-reference/domain-modifiers/TXT.md) [URL](../language-reference/domain-modifiers/URL.md) [URL301](../language-reference/domain-modifiers/URL301.md)
 - [NAMEDOTCOM](namedotcom.md): [A](../language-reference/domain-modifiers/A.md) [AAAA](../language-reference/domain-modifiers/AAAA.md) [ALIAS](../language-reference/domain-modifiers/ALIAS.md) [CNAME](../language-reference/domain-modifiers/CNAME.md) [MX](../language-reference/domain-modifiers/MX.md) [NS](../language-reference/domain-modifiers/NS.md) [SRV](../language-reference/domain-modifiers/SRV.md) [TXT](../language-reference/domain-modifiers/TXT.md)

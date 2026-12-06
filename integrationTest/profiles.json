@@ -305,6 +305,12 @@
     "api_token": "$MITTWALD_API_TOKEN",
     "domain": "$MITTWALD_DOMAIN"
   },
+  "MSDNS": {
+    "TYPE": "MSDNS",
+    "dnsserver": "$MSDNS_DNSSERVER",
+    "domain": "$MSDNS_DOMAIN",
+    "pssession": "$MSDNS_PSSESSION"
+  },
   "MYTHICBEASTS": {
     "TYPE": "MYTHICBEASTS",
     "domain": "$MYTHICBEASTS_DOMAIN",
