@@ -1,11 +1,11 @@
 This provider updates a Microsoft DNS server.
 
 It interacts with the server via PowerShell commands. As a result, DNSControl
-must be run on Windows and will automatically disable itself when run on
-non-Windows systems.
+must be run on Windows. On other systems it loads, so a shared `creds.json`
+still works, but any command that reads or changes an MSDNS zone fails.
 
 DNSControl will use `New-PSSession` to execute the commands remotely if
-`computername` is set in `creds.json` (see below).
+`pssession` is set in `creds.json` (see below).
 
 # Caveats
 
@@ -16,7 +16,8 @@ DNSControl will use `New-PSSession` to execute the commands remotely if
 
 # Running on Non-Windows systems
 
-Currently this driver disables itself when run on Non-Windows systems.
+Currently this driver fails when asked to read or change a zone on non-Windows
+systems.
 
 It should be possible for non-Windows hosts with PowerShell Core installed to
 execute commands remotely via SSH. The module used to talk to PowerShell
@@ -28,8 +29,15 @@ To use this provider, add an entry to `creds.json` with `TYPE` set to `MSDNS`
 along with other settings:
 
 * `dnsserver`: (optional) the name of the Microsoft DNS Server to communicate with.
+* `pssession`: (optional) the computer to run the PowerShell commands on, via
+  `New-PSSession`. Omit it to run them locally.
 * `psusername`: (optional) the username to connect to the PowerShell PSSession host.
 * `pspassword`: (optional) the password to connect to the PowerShell PSSession host.
+
+DNSControl uses `psusername` and `pspassword` only when `pssession` is set and
+both are filled in. Otherwise the PSSession uses your current Windows login.
+
+Run with `--verbose` to print each PowerShell command before it runs.
 
 Example:
 
@@ -39,6 +47,7 @@ Example:
   "msdns": {
     "TYPE": "MSDNS",
     "dnsserver": "ny-dc01",
+    "pssession": "ny-dc01",
     "psusername": "mywindowsusername",
     "pspassword": "mysupersecurepassword"
   }

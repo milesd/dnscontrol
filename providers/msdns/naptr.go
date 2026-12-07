@@ -14,6 +14,10 @@ import (
 	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
 )
 
+// dnscmdCheck turns a failed dnscmd, which PowerShell does not treat as an
+// error, into an error on stderr.
+const dnscmdCheck = ` ; if ($LASTEXITCODE) { Write-Error "dnscmd failed with exit code $LASTEXITCODE" }`
+
 func generatePSCreateNaptr(dnsServerName, domain string, rec *models.RecordConfig) string {
 	var computername string
 	if dnsServerName != "" {
@@ -30,7 +34,8 @@ func generatePSCreateNaptr(dnsServerName, domain string, rec *models.RecordConfi
 	fmt.Fprintf(&b, `$Service     = %s ; `, escapePS(n.Service))
 	fmt.Fprintf(&b, `$Regex       = %s ; `, escapePS(n.Regexp))
 	fmt.Fprintf(&b, `$Replacement = %s ; `, escapePS(n.Replacement))
-	fmt.Fprintf(&b, `dnscmd %s/recordadd $zoneName $rrName %d naptr $Order $Preference $Flags $Service $Regex $Replacement ; `, computername, rec.TTL)
+	fmt.Fprintf(&b, `dnscmd %s/recordadd $zoneName $rrName %d naptr $Order $Preference $Flags $Service $Regex $Replacement`, computername, rec.TTL)
+	b.WriteString(dnscmdCheck)
 	return b.String()
 }
 
@@ -55,7 +60,8 @@ func generatePSDeleteNaptr(dnsServerName, domain string, rec *models.RecordConfi
 	fmt.Fprintf(&b, `$Service     = %s ; `, escapePS(n.Service))
 	fmt.Fprintf(&b, `$Regex       = %s ; `, escapePS(n.Regexp))
 	fmt.Fprintf(&b, `$Replacement = %s ; `, escapePS(target))
-	fmt.Fprintf(&b, `dnscmd %s/recorddelete $zoneName $rrName naptr $Order $Preference $Flags $Service $Regex $Replacement /f ; `, computername)
+	fmt.Fprintf(&b, `dnscmd %s/recorddelete $zoneName $rrName naptr $Order $Preference $Flags $Service $Regex $Replacement /f`, computername)
+	b.WriteString(dnscmdCheck)
 	return b.String()
 }
 

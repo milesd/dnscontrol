@@ -10,7 +10,7 @@ import (
 // GetZoneRecordsCorrections returns a list of corrections that will turn existing records into dc.Records.
 func (client *msdnsProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, foundRecords models.Records) ([]*models.Correction, int, error) {
 	if client.disabled {
-		return nil, 0, nil
+		return nil, 0, errNotWindows
 	}
 
 	var corrections []*models.Correction

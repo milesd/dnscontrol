@@ -81,6 +81,8 @@ func (client *msdnsProvider) Initialize(config map[string]string, _ json.RawMess
 	client.SetConversionObserver(options.WithDefaults().ConversionObserver)
 
 	if runtime.GOOS != "windows" {
+		// Load anyway, so a creds.json that lists MSDNS still works for other
+		// providers. Zone reads and changes fail with errNotWindows.
 		printer.Println("INFO: MSDNS deactivated. Required OS not detected.")
 		client.disabled = true
 		return nil
@@ -95,7 +97,7 @@ func (client *msdnsProvider) Initialize(config map[string]string, _ json.RawMess
 // dnscontrol's format.
 func (client *msdnsProvider) GetZoneRecords(dc *models.DomainConfig) (models.Records, error) {
 	if client.disabled {
-		return nil, nil
+		return nil, errNotWindows
 	}
 
 	// Get the existing DNS records in native format.

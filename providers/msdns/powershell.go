@@ -1,29 +1,26 @@
 package msdns
 
 import (
-	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log"
-	"os"
+	"strings"
 
 	"github.com/DNSControl/dnscontrol/v5/models"
 	ps "github.com/DNSControl/dnscontrol/v5/pkg/powershell"
 	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/backend"
 	"github.com/DNSControl/dnscontrol/v5/pkg/powershell/middleware"
 	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
-	"github.com/TomOnTime/utfutil"
 )
 
 type psHandle struct {
 	shell ps.Shell
 }
 
+// eLog shows a PowerShell command before it runs. It prints only with
+// --verbose.
 func eLog(s string) {
-	f, _ := os.OpenFile("powershell.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	_, _ = f.WriteString(s)
-	_, _ = f.WriteString("\n")
-	f.Close()
+	printer.Debugf("MSDNS: %s\n", s)
 }
 
 func newPowerShell(config map[string]string) (*psHandle, error) {
@@ -51,7 +48,8 @@ func newPowerShell(config map[string]string) (*psHandle, error) {
 
 		session, err := middleware.NewSession(sh, mconfig)
 		if err != nil {
-			panic(err)
+			sh.Exit()
+			return nil, fmt.Errorf("MSDNS: PSSession to %q failed: %w", pssession, err)
 		}
 		shell = session
 	}
@@ -66,76 +64,54 @@ func (psh *psHandle) Exit() {
 	psh.shell.Exit()
 }
 
-type dnsZone map[string]any
-
-func (psh *psHandle) GetDNSServerZoneAll(dnsserver string) ([]string, error) {
-	stdout, stderr, err := psh.shell.Execute("\n\r" + generatePSZoneAll(dnsserver) + "\n\r")
-	if err != nil {
-		return nil, err
+// computerName returns the -ComputerName parameter for dnsserver, or nothing
+// to use the local server.
+func computerName(dnsserver string) string {
+	if dnsserver == "" {
+		return ""
 	}
-	if stderr != "" {
-		printer.Printf("STDERROR = %q\n", stderr)
-		return nil, fmt.Errorf("unexpected stderr from Get-DnsServerZones: %q", stderr)
-	}
-
-	var zones []dnsZone
-	err = json.Unmarshal([]byte(stdout), &zones)
-	if err != nil {
-		return nil, err
-	}
-
-	var result []string
-	for _, z := range zones {
-		zonename := z["ZoneName"].(string)
-		result = append(result, zonename)
-	}
-
-	return result, nil
+	return " -ComputerName " + escapePS(dnsserver)
 }
 
-// powerShellDump runs a PowerShell command to get a dump of all records in a DNS zone.
-func generatePSZoneAll(dnsserver string) string {
-	var b bytes.Buffer
-	fmt.Fprintf(&b, `Get-DnsServerZone`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%v"`, dnsserver)
+// run executes command c, which describes itself as what in errors.
+func (psh *psHandle) run(what, c string) (string, error) {
+	eLog(c)
+	stdout, stderr, err := psh.shell.Execute(c)
+	if err == nil && stderr != "" {
+		err = fmt.Errorf("unexpected stderr from %s: %q", what, stderr)
 	}
-	fmt.Fprintf(&b, ` | `)
-	fmt.Fprintf(&b, `ConvertTo-Json`)
-	return b.String()
+	if err != nil {
+		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
+		return stdout, err
+	}
+	return stdout, nil
+}
+
+func (psh *psHandle) GetDNSServerZoneAll(dnsserver string) ([]string, error) {
+	stdout, err := psh.run("Get-DnsServerZone", generatePSZoneAll(dnsserver))
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(stdout), nil
+}
+
+// generatePSZoneAll returns a command that prints the name of each zone on
+// dnsserver, one per line.
+func generatePSZoneAll(dnsserver string) string {
+	return `Get-DnsServerZone` + computerName(dnsserver) + ` | ForEach-Object { $_.ZoneName }`
 }
 
 func (psh *psHandle) GetDNSZoneRecords(dnsserver, domain string) ([]nativeRecord, error) {
-	tmpfile, err := os.CreateTemp("", "zonerecords.*.json")
-	if err != nil {
-		log.Fatal(err)
-	}
-	filename := tmpfile.Name()
-	tmpfile.Close()
-
-	stdout, stderr, err := psh.shell.Execute(
-		"\n\r" + generatePSZoneDump(dnsserver, domain, filename) + "\n\r")
+	stdout, err := psh.run("PSZoneDump", generatePSZoneDump(dnsserver, domain))
 	if err != nil {
 		return nil, err
 	}
-	if stderr != "" {
-		printer.Printf("STDERROR GetDNSZR = %q\n", stderr)
-		return nil, fmt.Errorf("unexpected stderr from PSZoneDump: %q", stderr)
-	}
-	if stdout != "" {
-		printer.Printf("STDOUT GetDNSZR = %q\n", stdout)
-	}
 
-	contents, err := utfutil.ReadFile(filename, utfutil.UTF8)
+	contents, err := decodeZoneDump(stdout)
 	if err != nil {
 		return nil, err
 	}
-	os.Remove(filename) // TODO(tlim): There should be a debug flag that leaves the tmp file around.
 
-	// printer.Printf("CONTENTS = %s\n", contents)
-	// printer.Printf("CONTENTS STR = %q\n", contents[:10])
-	// printer.Printf("CONTENTS HEX = %v\n", []byte(contents)[:10])
-	// os.WriteFile("/temp/list.json", contents, 0777)
 	var records []nativeRecord
 	err = json.Unmarshal(contents, &records)
 	if err != nil {
@@ -152,28 +128,16 @@ func (psh *psHandle) GetDNSZoneRecords(dnsserver, domain string) ([]nativeRecord
 	return records, nil
 }
 
-// powerShellDump runs a PowerShell command to get a dump of all records in a DNS zone.
-func generatePSZoneDump(dnsserver, domainname, filename string) string {
-	// @dnsserver: Hostname of the DNS server.
-	// @domainname: Name of the domain.
-	// @filename: Where to write the resulting JSON file.
-	// NB(tlim): On Windows PowerShell, the JSON file will be UTF8 with
-	// a BOM.  A UTF-8 file shouldn't have a BOM, but Microsoft messed up.
-	// When we switch to PowerShell Core, the BOM will disappear.
-	var b bytes.Buffer
+// generatePSZoneDump returns a command that prints every record in a zone
+// as JSON, encoded as UTF-8 and then base64.
+//
+// The JSON comes back on stdout because with a PSSession the command runs on
+// the remote machine, where a file would be out of reach. Base64 protects it
+// from the console's code page.
+func generatePSZoneDump(dnsserver, domainname string) string {
+	var b strings.Builder
 
-	// Set the output to be UTF8.  Previously we didn't do that and the
-	// output was twice as large, plus it required an extra conversion
-	// step.  Windows PowerShell is native UTF16 but PowerShell Core is
-	// native UTF8, thus this may not be needed if we move to Core.
-	fmt.Fprintf(&b, `$OutputEncoding = [Text.UTF8Encoding]::UTF8 ; `)
-
-	// Output everything we know about the zone.
-	fmt.Fprintf(&b, `Get-DnsServerResourceRecord`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%v"`, dnsserver)
-	}
-	fmt.Fprintf(&b, ` -ZoneName "%v"`, domainname)
+	b.WriteString(`$json = Get-DnsServerResourceRecord` + computerName(dnsserver) + ` -ZoneName ` + escapePS(domainname))
 
 	// Strip out the `Cim*` properties at the root. This shrinks one
 	// zone from 99M to 11M.  We don't need the Cim* properties (at
@@ -181,150 +145,115 @@ func generatePSZoneDump(dnsserver, domainname, filename string) string {
 	// (30+ minutes).
 	// NB(tlim): Windows PowerShell requires the `-Property *` but
 	// Windows PowerShell Core makes that optional.
-	fmt.Fprintf(&b, ` | `)
-	fmt.Fprintf(&b, `Select-Object -Property * -ExcludeProperty Cim*`)
-	fmt.Fprintf(&b, ` | `)
-	fmt.Fprintf(&b, `ConvertTo-Json -depth 4`) // Tested with 3 (causes errors).  4 and larger work.
-	fmt.Fprintf(&b, ` | `)
-
-	// Prevously we captured stdout. Now we write it to a file. This is
-	// safer since there is no chance of junk accidentally being mixed
-	// into stdout.
-	fmt.Fprintf(&b, `Out-File "%s" -Encoding utf8`, filename)
+	b.WriteString(` | Select-Object -Property * -ExcludeProperty Cim*`)
+	b.WriteString(` | ConvertTo-Json -Depth 4 -Compress`) // Tested with 3 (causes errors).  4 and larger work.
+	b.WriteString(` ; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$json))`)
 	return b.String()
+}
+
+// decodeZoneDump decodes the output of generatePSZoneDump. It ignores
+// whitespace, such as line breaks the console adds.
+func decodeZoneDump(stdout string) ([]byte, error) {
+	encoded := strings.Join(strings.Fields(stdout), "")
+	if encoded == "" {
+		return nil, fmt.Errorf("PSZoneDump returned nothing")
+	}
+	contents, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("PSZoneDump returned invalid base64: %w", err)
+	}
+	return contents, nil
 }
 
 // Functions for record manipulation
 
 func (psh *psHandle) RecordDelete(dnsserver, domain string, rec *models.RecordConfig) error {
-	var c string
-	if rec.Type == "NAPTR" {
-		c = generatePSDeleteNaptr(dnsserver, domain, rec)
-		// printer.Printf("DEBUG: deleteNAPTR: %s\n", c)
-	} else {
-		c = generatePSDelete(dnsserver, domain, rec)
-	}
+	_, err := psh.run("PSDelete", generatePSDelete(dnsserver, domain, rec))
+	return err
+}
 
-	eLog(c)
-	_, stderr, err := psh.shell.Execute("\n\r" + c + "\n\r")
-	if err != nil {
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return err
-	}
-	if stderr != "" {
-		printer.Printf("STDERROR = %q\n", stderr)
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return fmt.Errorf("unexpected stderr from PSDelete: %q", stderr)
-	}
-	return nil
+// psEcho returns a command that prints verb and rec.
+func psEcho(verb string, rec *models.RecordConfig) string {
+	return fmt.Sprintf(`echo %s %s %s %s`, verb, escapePS(rec.Type), escapePS(rec.Name), escapePS(rec.GetRDATA().String()))
 }
 
 func generatePSDelete(dnsserver, domain string, rec *models.RecordConfig) string {
-	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo DELETE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetRDATA().String())
-	fmt.Fprintf(&b, " ; ")
+	return psEcho("DELETE", rec) + " ; " + psDelete(dnsserver, domain, rec)
+}
 
+// psDelete returns the command that deletes rec.
+func psDelete(dnsserver, domain string, rec *models.RecordConfig) string {
 	if rec.Type == "NAPTR" {
-		x := b.String() + generatePSDeleteNaptr(dnsserver, domain, rec)
-		// printer.Printf("NAPTR DELETE: %s\n", x)
-		return x
+		return generatePSDeleteNaptr(dnsserver, domain, rec)
 	}
 
-	fmt.Fprintf(&b, `Remove-DnsServerResourceRecord`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%s"`, dnsserver)
-	}
-	fmt.Fprintf(&b, ` -Force`)
-	fmt.Fprintf(&b, ` -ZoneName %q`, domain)
-	fmt.Fprintf(&b, ` -Name %q`, rec.Name)
-	fmt.Fprintf(&b, ` -RRType "%s"`, rec.Type)
+	var b strings.Builder
+	b.WriteString(`Remove-DnsServerResourceRecord` + computerName(dnsserver))
+	fmt.Fprintf(&b, ` -Force -ZoneName %s -Name %s -RRType %s`, escapePS(domain), escapePS(rec.Name), escapePS(rec.Type))
 	switch rec.Type {
 	case "MX":
-		fmt.Fprintf(&b, ` -RecordData %d,%q`, rec.AsMX().Preference, rec.AsMX().Mx)
+		fmt.Fprintf(&b, ` -RecordData %d,%s`, rec.AsMX().Preference, escapePS(rec.AsMX().Mx))
 	case "TXT":
-		fmt.Fprintf(&b, ` -RecordData %q`, rec.GetTargetTXTJoined())
+		fmt.Fprintf(&b, ` -RecordData %s`, escapePS(rec.GetTargetTXTJoined()))
 	case "SRV":
 		// https://www.gitmemory.com/issue/MicrosoftDocs/windows-powershell-docs/1149/511916884
-		fmt.Fprintf(&b, ` -RecordData %d,%d,%d,"%s"`, rec.AsSRV().Priority, rec.AsSRV().Weight, rec.AsSRV().Port, rec.AsSRV().Target)
+		srv := rec.AsSRV()
+		fmt.Fprintf(&b, ` -RecordData %d,%d,%d,%s`, srv.Priority, srv.Weight, srv.Port, escapePS(srv.Target))
 	default:
-		fmt.Fprintf(&b, ` -RecordData %q`, rec.GetTargetField())
+		fmt.Fprintf(&b, ` -RecordData %s`, escapePS(rec.GetTargetField()))
 	}
-	// printer.Printf("DEBUG PSDelete CMD = (\n%s\n)\n", b.String())
 	return b.String()
 }
 
 func (psh *psHandle) RecordCreate(dnsserver, domain string, rec *models.RecordConfig) error {
-	var c string
-	if rec.Type == "NAPTR" {
-		c = generatePSCreateNaptr(dnsserver, domain, rec)
-		// printer.Printf("DEBUG: createNAPTR: %s\n", c)
-	} else {
-		c = generatePSCreate(dnsserver, domain, rec)
-		// printer.Printf("DEBUG: PScreate\n")
-	}
-
-	eLog(c)
-	stdout, stderr, err := psh.shell.Execute("\n\r" + c + "\n\r")
-	if err != nil {
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return err
-	}
-	if stderr != "" {
-		printer.Printf("STDOUT RecordCreate = %s\n", stdout)
-		printer.Printf("STDERROR RecordCreate = %q\n", stderr)
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return fmt.Errorf("unexpected stderr from PSCreate: %q", stderr)
-	}
-	return nil
+	_, err := psh.run("PSCreate", generatePSCreate(dnsserver, domain, rec))
+	return err
 }
 
 func generatePSCreate(dnsserver, domain string, rec *models.RecordConfig) string {
-	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo CREATE "%s" "%s" %q`, rec.Type, rec.Name, rec.GetRDATA().String())
-	fmt.Fprintf(&b, " ; ")
+	return psEcho("CREATE", rec) + " ; " + psCreate(dnsserver, domain, rec)
+}
 
+// psCreate returns the command that creates rec.
+func psCreate(dnsserver, domain string, rec *models.RecordConfig) string {
 	if rec.Type == "NAPTR" {
-		return b.String() + generatePSCreateNaptr(dnsserver, domain, rec)
+		return generatePSCreateNaptr(dnsserver, domain, rec)
 	}
 
-	fmt.Fprint(&b, `Add-DnsServerResourceRecord`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%s"`, dnsserver)
-	}
-	fmt.Fprintf(&b, ` -ZoneName "%s"`, domain)
-	fmt.Fprintf(&b, ` -Name "%s"`, rec.GetLabel())
+	var b strings.Builder
+	b.WriteString(`Add-DnsServerResourceRecord` + computerName(dnsserver))
+	fmt.Fprintf(&b, ` -ZoneName %s -Name %s`, escapePS(domain), escapePS(rec.GetLabel()))
 	fmt.Fprintf(&b, ` -TimeToLive $(New-TimeSpan -Seconds %d)`, rec.TTL)
 	switch rec.Type {
 	case "A":
-		fmt.Fprintf(&b, ` -A -IPv4Address "%s"`, rec.GetTargetIP())
+		fmt.Fprintf(&b, ` -A -IPv4Address %s`, escapePS(rec.GetTargetIP().String()))
 	case "AAAA":
-		fmt.Fprintf(&b, ` -AAAA -IPv6Address "%s"`, rec.GetTargetIP())
+		fmt.Fprintf(&b, ` -AAAA -IPv6Address %s`, escapePS(rec.GetTargetIP().String()))
 	// case "ATMA":
 	//	fmt.Fprintf(&b, ` -Atma -Address <String> -AddressType {E164 | AESA}`, rec.GetTargetField())
 	// case "AFSDB":
 	//	fmt.Fprintf(&b, ` -Afsdb -ServerName <String> -SubType <UInt16>`, rec.GetTargetField())
 	case "SRV":
-		fmt.Fprintf(&b, ` -Srv -DomainName "%s" -Port %d -Priority %d -Weight %d`, rec.AsSRV().Target, rec.AsSRV().Port, rec.AsSRV().Priority, rec.AsSRV().Weight)
+		srv := rec.AsSRV()
+		fmt.Fprintf(&b, ` -Srv -DomainName %s -Port %d -Priority %d -Weight %d`, escapePS(srv.Target), srv.Port, srv.Priority, srv.Weight)
 	case "CNAME":
-		fmt.Fprintf(&b, ` -CName -HostNameAlias "%s"`, rec.GetTargetField())
+		fmt.Fprintf(&b, ` -CName -HostNameAlias %s`, escapePS(rec.GetTargetField()))
 	// case "X25":
 	//	fmt.Fprintf(&b, ` -X25 -PsdnAddress <String>`, rec.GetTargetField())
 	// case "WKS":
 	//	fmt.Fprintf(&b, ` -Wks -InternetAddress <IPAddress> -InternetProtocol {UDP | TCP} -Service <String[]>`, rec.GetTargetField())
 	case "TXT":
-		// printer.Printf("DEBUG TXT len = %v\n", rec.GetTargetTXTSegmentCount())
-		// printer.Printf("DEBUG TXT target = %q\n", rec.GetTargetField())
-		fmt.Fprintf(&b, ` -Txt -DescriptiveText %q`, rec.GetTargetTXTJoined())
+		fmt.Fprintf(&b, ` -Txt -DescriptiveText %s`, escapePS(rec.GetTargetTXTJoined()))
 	// case "RT":
 	//	fmt.Fprintf(&b, ` -RT -IntermediateHost <String> -Preference <UInt16>`, rec.GetTargetField())
 	// case "RP":
 	//	fmt.Fprintf(&b, ` -RP -Description <String> -ResponsiblePerson <String>`, rec.GetTargetField())
 	case "PTR":
-		fmt.Fprintf(&b, ` -Ptr -PtrDomainName "%s"`, rec.GetTargetField())
+		fmt.Fprintf(&b, ` -Ptr -PtrDomainName %s`, escapePS(rec.GetTargetField()))
 	case "NS":
-		fmt.Fprintf(&b, ` -NS -NameServer "%s"`, rec.GetTargetField())
+		fmt.Fprintf(&b, ` -NS -NameServer %s`, escapePS(rec.GetTargetField()))
 	case "MX":
-		fmt.Fprintf(&b, ` -MX -MailExchange "%s" -Preference %d`, rec.AsMX().Mx, rec.AsMX().Preference)
+		fmt.Fprintf(&b, ` -MX -MailExchange %s -Preference %d`, escapePS(rec.AsMX().Mx), rec.AsMX().Preference)
 	// case "ISDN":
 	//	fmt.Fprintf(&b, ` -Isdn -IsdnNumber <String> -IsdnSubAddress <String>`, rec.GetTargetField())
 	// case "HINFO":
@@ -341,73 +270,56 @@ func generatePSCreate(dnsserver, domain string, rec *models.RecordConfig) string
 		// We panic so that we quickly find any switch statements
 		// that have not been updated for a new RR type.
 	}
-	// printer.Printf("DEBUG PSCreate CMD = (DEBUG-START\n%s\nDEBUG-END)\n", b.String())
 	return b.String()
 }
 
 func (psh *psHandle) RecordModify(dnsserver, domain string, old, rec *models.RecordConfig) error {
-	c := generatePSModify(dnsserver, domain, old, rec)
-	eLog(c)
-	_, stderr, err := psh.shell.Execute("\n\r" + c + "\n\r")
-	if err != nil {
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return err
-	}
-	if stderr != "" {
-		printer.Printf("STDERROR = %q\n", stderr)
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return fmt.Errorf("unexpected stderr from PSModify: %q", stderr)
-	}
-	return nil
+	_, err := psh.run("PSModify", generatePSModify(dnsserver, domain, old, rec))
+	return err
 }
 
+// generatePSModify returns a command that replaces old with rec: it deletes
+// old, then creates rec. If the delete fails, it stops. If the create fails,
+// it creates old again. Either way it writes an error to stderr.
+//
+// The script block makes every error stop its step, so the try/catch sees
+// it, without changing $ErrorActionPreference for later commands. Write-Error
+// needs -ErrorAction Continue to report the error without stopping.
 func generatePSModify(dnsserver, domain string, old, rec *models.RecordConfig) string {
-	// The simple way is to just remove the old record and insert the new record.
-	return "\n\r" + generatePSDelete(dnsserver, domain, old) + " ; " + generatePSCreate(dnsserver, domain, rec) + "\n\r"
 	// NB: SOA records can't be deleted. When we implement them, we'll
 	// need to special case them and generate an in-place modification
 	// command.
+	var b strings.Builder
+	b.WriteString(`& { $ErrorActionPreference = 'Stop' ; `)
+
+	b.WriteString(psEcho("DELETE", old) + ` ; `)
+	fmt.Fprintf(&b, `try { %s } catch { Write-Error -ErrorAction Continue "MSDNS: delete failed, zone unchanged: $_" ; return } ; `,
+		psDelete(dnsserver, domain, old))
+
+	b.WriteString(psEcho("CREATE", rec) + ` ; `)
+	fmt.Fprintf(&b, `try { %s } catch { $createErr = $_ ; %s ; `,
+		psCreate(dnsserver, domain, rec), psEcho("RESTORE", old))
+	fmt.Fprintf(&b, `try { %s ; Write-Error -ErrorAction Continue "MSDNS: create failed, old record restored: $createErr" } `,
+		psCreate(dnsserver, domain, old))
+	b.WriteString(`catch { Write-Error -ErrorAction Continue "MSDNS: create failed: $createErr; restore failed, record is missing: $_" } } }`)
+	return b.String()
 }
 
 func (psh *psHandle) RecordModifyTTL(dnsserver, domain string, old *models.RecordConfig, newTTL uint32) error {
-	c := generatePSModifyTTL(dnsserver, domain, old, newTTL)
-	eLog(c)
-	_, stderr, err := psh.shell.Execute("\n\r" + c + "\n\r")
-	if err != nil {
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return err
-	}
-	if stderr != "" {
-		printer.Printf("STDERROR = %q\n", stderr)
-		printer.Printf("PowerShell code was:\nSTART\n%s\nEND\n", c)
-		return fmt.Errorf("unexpected stderr from PSModify: %q", stderr)
-	}
-	return nil
+	_, err := psh.run("PSModifyTTL", generatePSModifyTTL(dnsserver, domain, old, newTTL))
+	return err
 }
 
 func generatePSModifyTTL(dnsserver, domain string, rec *models.RecordConfig, newTTL uint32) string {
-	var b bytes.Buffer
-	fmt.Fprintf(&b, `echo MODIFY-TTL "%s" "%s" %q ttl=%d->%d`, rec.Name, rec.Type, rec.GetRDATA().String(), rec.TTL, newTTL)
-	fmt.Fprintf(&b, " ; ")
-
-	fmt.Fprint(&b, `Get-DnsServerResourceRecord`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%s"`, dnsserver)
-	}
-	fmt.Fprintf(&b, ` -ZoneName "%s"`, domain)
-	fmt.Fprintf(&b, ` -Name "%s"`, rec.GetLabel())
-	fmt.Fprintf(&b, ` -RRType %s`, rec.Type)
-	fmt.Fprint(&b, ` | ForEach-Object { $NewRecord = $_.Clone() ;`)
-	fmt.Fprintf(&b, `$NewRecord.TimeToLive = New-TimeSpan -Seconds %d`, newTTL)
-	fmt.Fprintf(&b, " ; ")
-	fmt.Fprintf(&b, `Set-DnsServerResourceRecord`)
-	if dnsserver != "" {
-		fmt.Fprintf(&b, ` -ComputerName "%s"`, dnsserver)
-	}
-	fmt.Fprint(&b, ` -NewInputObject $NewRecord -OldInputObject $_`)
-	fmt.Fprintf(&b, ` -ZoneName "%s"`, domain)
-	fmt.Fprint(&b, ` }`)
-
+	var b strings.Builder
+	fmt.Fprintf(&b, `echo MODIFY-TTL %s %s %s %s ; `, escapePS(rec.Name), escapePS(rec.Type),
+		escapePS(rec.GetRDATA().String()), escapePS(fmt.Sprintf("ttl=%d->%d", rec.TTL, newTTL)))
+	b.WriteString(`Get-DnsServerResourceRecord` + computerName(dnsserver))
+	fmt.Fprintf(&b, ` -ZoneName %s -Name %s -RRType %s`, escapePS(domain), escapePS(rec.GetLabel()), escapePS(rec.Type))
+	b.WriteString(` | ForEach-Object { $NewRecord = $_.Clone() ; `)
+	fmt.Fprintf(&b, `$NewRecord.TimeToLive = New-TimeSpan -Seconds %d ; `, newTTL)
+	b.WriteString(`Set-DnsServerResourceRecord` + computerName(dnsserver))
+	fmt.Fprintf(&b, ` -NewInputObject $NewRecord -OldInputObject $_ -ZoneName %s }`, escapePS(domain))
 	return b.String()
 }
 
