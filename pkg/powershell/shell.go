@@ -44,8 +44,12 @@ func (s *shell) Execute(cmd string) (string, string, error) {
 	outBoundary := createBoundary()
 	errBoundary := createBoundary()
 
-	// wrap the command in special markers so we know when to stop reading from the pipes
-	full := fmt.Sprintf("%s; echo '%s'; [Console]::Error.WriteLine('%s')%s", cmd, outBoundary, errBoundary, newline)
+	// Wrap the command in markers so we know when to stop reading from the
+	// pipes. A terminating error (such as throw) skips the rest of the line,
+	// so catch it and report it on stderr; otherwise the markers never
+	// print and the readers wait forever.
+	full := fmt.Sprintf("try { %s } catch { [Console]::Error.WriteLine($_) } ; echo '%s' ; [Console]::Error.WriteLine('%s')%s",
+		strings.TrimSpace(cmd), outBoundary, errBoundary, newline)
 
 	_, err := s.stdin.Write([]byte(full))
 	if err != nil {
